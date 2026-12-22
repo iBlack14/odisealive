@@ -1,0 +1,6 @@
+{
+  "name": "Odisea Live",
+  "description": "Plataforma profesional de videoconferencia, clases en vivo, webinars y API embebible por OdiseaCloud.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

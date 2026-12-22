@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Odisea Live — Videoconferencia, Clases y Webinars | OdiseaCloud</title>
+    <meta
+      name="description"
+      content="Plataforma profesional de videoconferencia, aulas virtuales, webinars y API embebible optimizada para Latinoamérica por OdiseaCloud."
+    />
+    <meta property="og:title" content="Odisea Live — Videoconferencia y Clases en Vivo" />
+    <meta
+      property="og:description"
+      content="Salas de video en tiempo real, modo educación LTI 1.3, webinars, grabación con IA y SDK embebible."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0b1220" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Odisea Live" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400..600&family=Plus+Jakarta+Sans:wght@400..700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      try { if (localStorage.getItem('odisea-theme') === 'dark') document.documentElement.classList.add('dark'); } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-canvas text-ink dark:bg-night dark:text-slate-100 antialiased selection:bg-brand/20">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      window.setTimeout(function () {
+        var root = document.getElementById('root');
+        if (!root || root.childElementCount > 0) return;
+        root.innerHTML =
+          '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#04122b;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;">' +
+          '<div style="max-width:420px;width:100%;background:#0a1a38;border:1px solid #1a3461;border-radius:16px;padding:24px;">' +
+          '<div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#38bdf8;margin-bottom:8px;">Odisea Live</div>' +
+          '<h1 style="font-size:18px;margin:0 0 8px;">La aplicación tardó demasiado en iniciar</h1>' +
+          '<p style="font-size:13px;line-height:1.5;color:#cbd5e1;margin:0 0 16px;">Esto suele ocurrir por caché desactualizado del navegador o un recurso bloqueado.</p>' +
+          '<button id="odisea-hard-reload" style="width:100%;padding:11px 16px;border:0;border-radius:999px;background:#0866f5;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">Limpiar caché y recargar</button>' +
+          '</div></div>';
+        var btn = document.getElementById('odisea-hard-reload');
+        if (btn) {
+          btn.onclick = function () {
+            var finish = function () { window.location.reload(); };
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }).then(finish, finish);
+            } else {
+              finish();
+            }
+          };
+        }
+      }, 7000);
+    </script>
+  </body>
+</html>
