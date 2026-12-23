@@ -60,7 +60,9 @@ export default function App() {
 
   const [user, setUser] = useState<User | null>(null);
   const [org, setOrg] = useState<Organization | null>(null);
-  const [section, setSection] = useState<AppNavSection>('rooms');
+  const [section, setSection] = useState<AppNavSection>(() =>
+    window.location.pathname.startsWith('/docs') ? 'developers' : 'rooms',
+  );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showAuth, setShowAuth] = useState<boolean>(() => {
     const path = window.location.pathname;
