@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { RequestExample } from '../RequestExample';
+import { roomListRequest, embedSessionRequest } from '../../lib/developerRequests';
 import { ArrowLeft, ArrowRight, BookOpen, Code2, Download, ExternalLink, GraduationCap, LayoutTemplate, Lock, Rocket, Webhook } from 'lucide-react';
 import type { Locale } from '../../lib/i18n';
 import { CodeBlock } from './CodeBlock';
@@ -11,8 +13,6 @@ interface DocsPageProps {
   onNavigate: (page: PublicPageId, topic?: DocTopic) => void;
   onOpenAuth: (tab: 'login' | 'guest' | 'register') => void;
 }
-
-type ApiLang = 'php' | 'node' | 'python' | 'curl';
 
 const H3 = ({ children }: { children: React.ReactNode }) => (
   <h3 className="font-display text-lg font-bold text-ink dark:text-white pt-3">{children}</h3>
@@ -48,7 +48,6 @@ const Table = ({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) =>
 export function DocsPage({ topic, locale, onSelectTopic, onNavigate, onOpenAuth }: DocsPageProps) {
   const isEn = locale === 'en';
   const t = (es: string, en: string) => (isEn ? en : es);
-  const [apiLang, setApiLang] = useState<ApiLang>('php');
   const origin = window.location.origin;
 
   const topics: Array<{ id: DocTopic; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -81,77 +80,6 @@ export function DocsPage({ topic, locale, onSelectTopic, onNavigate, onOpenAuth 
   sala.on('ready', ({ role }) => console.log('Dentro como', role));
   sala.on('left', () => sala.destroy());
 </script>`;
-
-  const apiExamples: Record<ApiLang, { label: string; code: string }> = {
-    php: {
-      label: 'PHP',
-      code: `<?php
-$ch = curl_init('${origin}/api/v1/embed-sessions');
-curl_setopt_array($ch, [
-  CURLOPT_RETURNTRANSFER => true,
-  CURLOPT_POST => true,
-  CURLOPT_HTTPHEADER => [
-    'Content-Type: application/json',
-    'X-API-Key: ' . getenv('ODISEA_API_KEY'),
-  ],
-  CURLOPT_POSTFIELDS => json_encode([
-    'roomCode' => 'TU-CODIGO',
-    'participantName' => 'Camila Torres',
-    'role' => 'participant',
-    'origin' => 'https://campus.tu-dominio.com',
-  ]),
-]);
-$session = json_decode(curl_exec($ch), true)['data'];
-// $session['token'], $session['embedUrl']`,
-    },
-    node: {
-      label: 'Node.js',
-      code: `const res = await fetch('${origin}/api/v1/embed-sessions', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    'X-API-Key': process.env.ODISEA_API_KEY,
-  },
-  body: JSON.stringify({
-    roomCode: 'TU-CODIGO',
-    participantName: 'Camila Torres',
-    role: 'participant',
-    origin: 'https://campus.tu-dominio.com',
-  }),
-});
-const { data } = await res.json();
-// data.token, data.embedUrl`,
-    },
-    python: {
-      label: 'Python',
-      code: `import os, requests
-
-res = requests.post(
-    '${origin}/api/v1/embed-sessions',
-    headers={'X-API-Key': os.environ['ODISEA_API_KEY']},
-    json={
-        'roomCode': 'TU-CODIGO',
-        'participantName': 'Camila Torres',
-        'role': 'participant',
-        'origin': 'https://campus.tu-dominio.com',
-    },
-    timeout=10,
-)
-session = res.json()['data']  # token, embedUrl`,
-    },
-    curl: {
-      label: 'cURL',
-      code: `curl -X POST "${origin}/api/v1/embed-sessions" \\
-  -H "Content-Type: application/json" \\
-  -H "X-API-Key: $ODISEA_API_KEY" \\
-  -d '{
-    "roomCode": "TU-CODIGO",
-    "participantName": "Camila Torres",
-    "role": "participant",
-    "origin": "https://campus.tu-dominio.com"
-  }'`,
-    },
-  };
 
   const webhookCode = `import crypto from 'node:crypto';
 
@@ -261,7 +189,7 @@ function esValido(rawBody, headers, secreto) {
         <>
           <Steps
             items={[
-              t('Agrega el dominio de tu web en “API y Embed” de la consola.', 'Add your site domain under “API y Embed” in the console.'),
+              t('En la consola, abre «API y Embed» → «Insertar sala» y guarda el dominio de tu web.', 'Open API & Embed → Insertar sala in the console and save your site domain.'),
               <>{t('Pide un token desde tu servidor con ', 'Request a token from your server with ')}<C>POST /api/v1/embed-sessions</C>.</>,
               t('Inserta la sala en tu página con ese token.', 'Insert the room in your page with that token.'),
             ]}
@@ -305,28 +233,19 @@ function esValido(rawBody, headers, secreto) {
       intro: t('Crea salas y accesos desde tu propio sistema, en cualquier lenguaje.', 'Create rooms and access from your own system, in any language.'),
       body: (
         <>
-          <p>
-            {t('Envía tu clave en la cabecera ', 'Send your key in the ')}<C>X-API-Key</C>
-            {t(', siempre desde tu servidor. Este ejemplo pide el acceso de una persona a una sala:', ' header, always from your server. This example requests one person’s access to a room:')}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {(Object.keys(apiExamples) as ApiLang[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={apiLang === key}
-                onClick={() => setApiLang(key)}
-                className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold border cursor-pointer ${
-                  apiLang === key
-                    ? 'bg-brand border-brand text-white'
-                    : 'border-line dark:border-night-line-strong text-body dark:text-slate-300 hover:border-brand'
-                }`}
-              >
-                {apiExamples[key].label}
-              </button>
-            ))}
-          </div>
-          <CodeBlock isEn={isEn} title="POST /api/v1/embed-sessions" code={apiExamples[apiLang].code} />
+          <H3>{t('Haz tu primera petición', 'Make your first request')}</H3>
+          <Steps items={[
+            t('En la consola, abre «API y Embed» y elige «API REST». Pulsa «Enviar petición» para listar tus salas con tu sesión.', 'In the console, open API & Embed and choose API REST. Send the request to list rooms with your session.'),
+            <>{t('Para repetirla desde tu servidor, crea una clave en «Claves de API» y guárdala en la variable de entorno ', 'To run it from your server, create an API key and store it in the environment variable ')}<C>ODISEA_API_KEY</C>.</>,
+            t('Elige un lenguaje y ejecuta el ejemplo en tu servidor.', 'Choose a language and run the example on your server.'),
+          ]} />
+          <RequestExample request={roomListRequest} isEn={isEn} />
+          <p>{t('Una petición correcta devuelve HTTP 200. El campo ', 'A successful request returns HTTP 200. The ')}<C>data</C>{t(' contiene tus salas. Si aún no creaste ninguna, verás una lista vacía.', ' field contains your rooms. It is an empty list if you haven’t created any yet.')}</p>
+          <details className="rounded-lg border border-line dark:border-night-line p-4">
+            <summary className="cursor-pointer font-semibold text-ink dark:text-white">{t('Generar un acceso para insertar una sala', 'Generate access to embed a room')}</summary>
+            <p className="my-3">{t('Usa el código de tu sala y el origen autorizado de tu web. Entrega data.token al SDK en la página del participante.', 'Use your room code and the allowed origin of your website. Pass data.token to the SDK on the participant’s page.')}</p>
+            <RequestExample request={embedSessionRequest('TU-CODIGO', 'https://campus.tu-dominio.com')} isEn={isEn} />
+          </details>
           <H3>{t('Rutas', 'Endpoints')}</H3>
           <Table
             head={[t('Ruta', 'Endpoint'), t('Para qué sirve', 'What it does')]}

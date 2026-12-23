@@ -15,7 +15,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { apiFetch, getAuthToken, setAuthToken } from './lib/api';
 import { auth, logOut } from './lib/firebase';
 import { t, type Locale } from './lib/i18n';
-import { parseDirectJoinLocation } from './shared/rules';
+import { canManageOrg, parseDirectJoinLocation } from './shared/rules';
 import type {
   AttendanceRecord,
   Organization,
@@ -356,6 +356,7 @@ export default function App() {
           onChangeLocale={setLocale}
           onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
           onOpenAuth={(tab) => {
+            if (['/docs', '/integraciones'].includes(window.location.pathname)) setSection('developers');
             setGlobalError(null);
             setAuthTab(tab);
             setShowAuth(true);
@@ -613,6 +614,7 @@ export default function App() {
             <DeveloperEmbedView
               org={org}
               rooms={rooms}
+              canManageKeys={canManageOrg(user.role)}
               onOrgUpdated={(updated) => setOrg(updated)}
             />
           )}

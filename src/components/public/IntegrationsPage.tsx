@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowRight, BookOpen, Code2, Download, GraduationCap, Video, Webhook } from 'lucide-react';
 import type { Locale } from '../../lib/i18n';
+import { RequestExample } from '../RequestExample';
+import { roomListRequest } from '../../lib/developerRequests';
 import { CodeBlock } from './CodeBlock';
 import { QuickJoinBand } from './QuickJoinBand';
 import { WORDPRESS_PLUGIN_URL, type DocTopic, type PublicPageId } from './types';
@@ -72,6 +74,7 @@ function LessonPreview({ t }: { t: (es: string, en: string) => string }) {
 export function IntegrationsPage({ locale, globalError, onNavigate, onOpenAuth, onQuickJoin }: IntegrationsPageProps) {
   const isEn = locale === 'en';
   const t = (es: string, en: string) => (isEn ? en : es);
+  const [integration, setIntegration] = useState<'api' | 'wordpress' | 'sdk'>('api');
   const [layout, setLayout] = useState<EmbedLayout>('full');
 
   const layouts: Array<{ id: EmbedLayout; label: string }> = [
@@ -109,12 +112,36 @@ export function IntegrationsPage({ locale, globalError, onNavigate, onOpenAuth, 
 
   return (
     <div>
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 lg:pt-16">
+        <h1 className="font-display text-4xl font-bold tracking-tight text-ink dark:text-white">{t('Integraciones y API', 'Integrations and API')}</h1>
+        <p className="mt-3 text-lg text-body dark:text-slate-300">{t('Conecta tu servidor, inserta una sala en tu web o añade clases a WordPress.', 'Connect your server, embed a room on your website or add classes to WordPress.')}</p>
+        <nav aria-label={t('Tipo de integración', 'Integration type')} className="mt-6 flex flex-wrap gap-2 pb-5">
+          {([
+            ['api', 'API REST'], ['sdk', t('SDK para tu web', 'Web SDK')], ['wordpress', 'WordPress'],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={integration === id} onClick={() => setIntegration(id)} className={integration === id ? primary : secondary}>{label}</button>
+          ))}
+        </nav>
+      </section>
+      {integration === 'api' && (
+        <section className="border-y border-line dark:border-night-line bg-white dark:bg-night-1">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 lg:py-14 grid lg:grid-cols-[minmax(0,4fr)_minmax(0,5fr)] gap-6 lg:gap-12 items-center">
+            <div className="space-y-3">
+              <h2 className="font-display text-2xl font-bold text-ink dark:text-white">{t('Lista tus salas desde tu servidor', 'List rooms from your server')}</h2>
+              <p className="max-w-[55ch] text-body dark:text-slate-300">{t('Crea una clave de API, guárdala en la variable de entorno ODISEA_API_KEY y ejecuta este ejemplo. Recibirás tus salas en el campo data.', 'Create an API key, store it in the ODISEA_API_KEY environment variable and run this example. Your rooms are returned in the data field.')}</p>
+              <button type="button" onClick={() => onNavigate('docs', 'api')} className="inline-flex items-center gap-2 text-sm font-semibold text-brand dark:text-brand-sky hover:underline cursor-pointer">{t('Abrir guía de la API', 'Open the API guide')}<ArrowRight className="size-4" /></button>
+            </div>
+            <RequestExample request={roomListRequest} isEn={isEn} />
+          </div>
+        </section>
+      )}
+      {integration === 'wordpress' && <>
       <section className="bg-white dark:bg-night-1 border-b border-line dark:border-night-line">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 lg:py-20 grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] gap-10 lg:gap-14 items-center">
           <div className="space-y-6">
-            <h1 className="font-display text-4xl lg:text-5xl font-bold tracking-tight leading-[1.08] text-ink dark:text-white [text-wrap:balance]">
+            <h2 className="font-display text-3xl lg:text-4xl font-bold tracking-tight leading-[1.08] text-ink dark:text-white [text-wrap:balance]">
               {t('La clase en vivo, dentro de tu WordPress', 'Live classes, inside your WordPress')}
-            </h1>
+            </h2>
             <p className="text-lg text-body dark:text-slate-300 max-w-[52ch]">
               {t(
                 'Instala el plugin y tus alumnos entrarán a la clase en la misma página de la lección, sin salir de tu sitio.',
@@ -149,6 +176,8 @@ export function IntegrationsPage({ locale, globalError, onNavigate, onOpenAuth, 
         </dl>
       </section>
 
+      </>}
+      {integration === 'sdk' && (
       <section className="bg-white dark:bg-night-1 border-y border-line dark:border-night-line">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-14 lg:py-20 grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] gap-10 lg:gap-14 items-center">
           <div className="space-y-5">
@@ -186,6 +215,8 @@ export function IntegrationsPage({ locale, globalError, onNavigate, onOpenAuth, 
           <CodeBlock isEn={isEn} title="HTML" code={snippet} />
         </div>
       </section>
+
+      )}
 
       <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 lg:py-20 space-y-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
