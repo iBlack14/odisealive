@@ -3,6 +3,7 @@ import { ArrowLeft, Calendar, CheckCircle2, Video } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import type { Organization, Room } from '../shared/types';
 import { OdiseaLogo } from './OdiseaLogo';
+import { PasswordInput } from './PasswordInput';
 
 interface PublicInviteViewProps {
   roomCode: string;
@@ -177,14 +178,13 @@ export function PublicInviteView({ roomCode, externalError, onBack, onProceedToJ
                 placeholder="Tu nombre visible"
                 className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={4}
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="Clave de sala obligatoria"
-                className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
             <button

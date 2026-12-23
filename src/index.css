@@ -62,10 +62,84 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Movimiento de las salas. Todo usa transform y opacity, y se desactiva con
+   "reducir movimiento" del sistema (regla del final). */
+@theme {
+  --animate-rise: fx-rise 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  --animate-tile: fx-tile 0.45s cubic-bezier(0.2, 0.9, 0.25, 1.1) backwards;
+  --animate-panel: fx-panel 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  --animate-fade: fx-fade 0.22s ease-out backwards;
+  --animate-toast: fx-toast 0.35s cubic-bezier(0.2, 0.9, 0.25, 1.15) backwards;
+  --animate-wave: fx-wave 1.6s ease-in-out infinite;
+  --animate-halo: fx-halo 2.2s ease-out infinite;
+}
+
+@keyframes fx-rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes fx-tile { from { opacity: 0; transform: scale(0.92); } }
+@keyframes fx-panel { from { opacity: 0; transform: translateX(28px); } }
+@keyframes fx-fade { from { opacity: 0; } }
+@keyframes fx-toast { from { opacity: 0; transform: translateY(-14px) scale(0.96); } }
+@keyframes fx-wave {
+  0%, 55%, 100% { transform: rotate(0); }
+  10%, 30% { transform: rotate(16deg); }
+  20%, 40% { transform: rotate(-12deg); }
+}
+@keyframes fx-halo { from { opacity: 0.55; transform: scale(1); } to { opacity: 0; transform: scale(1.9); } }
+@keyframes fx-reaction {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  10% { opacity: 1; transform: translate(6px, -30px) scale(1.15); }
+  35% { transform: translate(-12px, -120px) scale(1); }
+  65% { opacity: 1; transform: translate(12px, -220px) scale(1); }
+  100% { opacity: 0; transform: translate(-6px, -330px) scale(0.9); }
+}
+
+.reaction-float {
+  position: absolute;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  animation: fx-reaction 3.4s ease-out forwards;
+}
+.reaction-emoji {
+  font-size: 40px;
+  line-height: 1;
+  filter: drop-shadow(0 6px 10px rgb(15 23 42 / 0.3));
+}
+
+/* --voice (0 a 1) lo escribe VoiceActivity en el recuadro de cada persona. */
+.voice-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--voice, 0);
+  box-shadow: inset 0 0 0 3px var(--color-brand-sky), inset 0 0 26px rgb(92 184 250 / 0.45);
+  transition: opacity 0.12s linear;
+}
+.voice-avatar {
+  transform: scale(calc(1 + var(--voice, 0) * 0.07));
+  transition: transform 0.12s ease-out;
+}
+.voice-bar {
+  height: 100%;
+  transform-origin: bottom;
+  transform: scaleY(calc(0.22 + var(--voice, 0) * var(--peak, 0.7)));
+  transition: transform 0.12s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  /* Sin movimiento, la reacción se queda quieta y visible hasta que se retira. */
+  .reaction-float {
+    animation: none;
+    bottom: 80px;
   }
 }

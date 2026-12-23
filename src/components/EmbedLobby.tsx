@@ -87,7 +87,7 @@ export function EmbedLobby({ title, displayName, canUseMedia, onEnter }: EmbedLo
 
   return (
     <div className="min-h-screen bg-night text-white flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-4 text-center">
+      <div className="animate-rise w-full max-w-md space-y-4 text-center">
         <div className="relative aspect-video rounded-xl overflow-hidden bg-night-2 border border-night-line flex items-center justify-center">
           {videoEnabled ? (
             <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover -scale-x-100" />

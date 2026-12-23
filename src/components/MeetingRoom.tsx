@@ -57,6 +57,8 @@ import type {
 import type { PreJoinConfig } from './PreJoinLobby';
 import { OdiseaLogo } from './OdiseaLogo';
 import { WhiteboardCanvas } from './WhiteboardCanvas';
+import { Confetti, ReactionsLayer, VoiceActivity, type FloatingReaction } from './RoomEffects';
+import { getSoundPrefs, playSound, setSoundOutput, setSoundPrefs } from '../lib/sounds';
 
 interface MeetingRoomProps {
   room: Room;
@@ -71,11 +73,18 @@ interface MeetingRoomProps {
   onLeave: () => void;
 }
 
-interface FloatingReaction {
-  id: string;
-  senderName: string;
-  emoji: string;
-}
+const REACTIONS = [
+  { emoji: '👏', label: 'Aplaudir' },
+  { emoji: '👍', label: 'Me gusta' },
+  { emoji: '❤️', label: 'Me encanta' },
+  { emoji: '😂', label: 'Me divierte' },
+  { emoji: '😮', label: 'Me sorprende' },
+  { emoji: '💡', label: 'Buena idea' },
+  { emoji: '🎉', label: 'Celebrar con confeti' },
+];
+
+/** Con más personas, las entradas y salidas dejan de avisar para no interrumpir la clase. */
+const MAX_PEOPLE_FOR_PRESENCE_ALERTS = 15;
 
 interface CaptionLine {
   id: string;
@@ -117,6 +126,10 @@ export function MeetingRoom({
   const prevWaitingIdsRef = useRef<Set<string>>(new Set());
   const prevHandIdsRef = useRef<Set<string>>(new Set());
   const participantsInitializedRef = useRef(false);
+  const prevPeopleRef = useRef<Map<string, ParticipantState>>(new Map());
+  const enteredRef = useRef(false);
+  const chatVisibleRef = useRef(false);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [connected, setConnected] = useState(false);
   const [wsNotice, setWsNotice] = useState<string | null>(null);
@@ -149,6 +162,8 @@ export function MeetingRoom({
   const [breakoutRooms, setBreakoutRooms] = useState<BreakoutRoom[]>([]);
   const [materials, setMaterials] = useState<Array<{ id: string; title: string; file_type: string; url: string }>>([]);
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [confettiBurst, setConfettiBurst] = useState(0);
+  const [unreadChat, setUnreadChat] = useState(0);
   const [captions, setCaptions] = useState<CaptionLine[]>([]);
   const [syncedMedia, setSyncedMedia] = useState<{ url: string; playing: boolean; timeSec: number; title: string } | null>(null);
 
@@ -173,7 +188,8 @@ export function MeetingRoom({
   const [selectedAudioInput, setSelectedAudioInput] = useState(preJoin.selectedAudioDeviceId || '');
   const [selectedVideoInput, setSelectedVideoInput] = useState(preJoin.selectedVideoDeviceId || '');
   const [selectedAudioOutput, setSelectedAudioOutput] = useState('');
-  const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(true);
+  const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(() => getSoundPrefs().enabled);
+  const [soundVolume, setSoundVolume] = useState(() => getSoundPrefs().volume);
   const [copiedDirectLink, setCopiedDirectLink] = useState(false);
   const [copiedRoomCode, setCopiedRoomCode] = useState(false);
   const [cachedDirectToken, setCachedDirectToken] = useState<string | null>(directInviteToken);
@@ -260,36 +276,28 @@ export function MeetingRoom({
     }
   }, [self?.videoEnabled, layoutMode, gridPage]);
 
-  const playAlertChime = useCallback(
-    (kind: 'waiting' | 'hand') => {
-      if (!soundAlertsEnabled) return;
-      try {
-        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!Ctx) return;
-        const ctx = new Ctx();
-        const now = ctx.currentTime;
-        const freqs = kind === 'waiting' ? [587.33, 880] : [523.25, 659.25];
-        freqs.forEach((f, idx) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.value = f;
-          gain.gain.setValueAtTime(0.06, now + idx * 0.11);
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.22);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(now + idx * 0.11);
-          osc.stop(now + idx * 0.11 + 0.23);
-        });
-        setTimeout(() => {
-          ctx.close().catch(() => {});
-        }, 650);
-      } catch {
-        // Ignore if browser autoplay policy blocks sound before gesture
-      }
-    },
-    [soundAlertsEnabled],
-  );
+  /** Aviso flotante breve. Uno nuevo reemplaza al anterior y reinicia la cuenta. */
+  const showNotice = useCallback((text: string, ms = 3000) => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    setWsNotice(text);
+    noticeTimerRef.current = setTimeout(() => setWsNotice((prev) => (prev === text ? null : prev)), ms);
+  }, []);
+
+  // El chat a la vista no necesita contador ni sonido de mensajes.
+  useEffect(() => {
+    chatVisibleRef.current = currentEmbedLayout === 'chat' || (drawerOpen && currentEmbedLayout !== 'video' && activeTab === 'chat');
+    if (chatVisibleRef.current) setUnreadChat(0);
+  }, [drawerOpen, activeTab, currentEmbedLayout]);
+
+  // Suena también cuando el anfitrión cambia tu micrófono, no solo al pulsar el botón.
+  const prevAudioRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!self || inWaitingRoom) return;
+    if (prevAudioRef.current !== null && prevAudioRef.current !== self.audioEnabled) {
+      playSound(self.audioEnabled ? 'micOn' : 'micOff');
+    }
+    prevAudioRef.current = self.audioEnabled;
+  }, [self?.audioEnabled, inWaitingRoom]);
 
   const outgoingTrack = useCallback((kind: 'audio' | 'video'): MediaStreamTrack | null => {
     const screen = kind === 'video' && mediaRef.current.sharing ? screenStreamRef.current?.getVideoTracks()[0] : null;
@@ -487,6 +495,11 @@ export function MeetingRoom({
             prevWaitingIdsRef.current = new Set(initWaiting.map((w) => w.id));
             prevHandIdsRef.current = new Set(initParticipants.filter((p) => p.handRaised).map((p) => p.id));
             participantsInitializedRef.current = true;
+            prevPeopleRef.current = new Map(initParticipants.map((p) => [p.id, p]));
+            if (!msg.inWaitingRoom && !enteredRef.current) {
+              enteredRef.current = true;
+              playSound('enter');
+            }
             setParticipants(initParticipants);
             setWaitingList(initWaiting);
             setMessages(msg.messages || []);
@@ -512,9 +525,8 @@ export function MeetingRoom({
             if (participantsInitializedRef.current) {
               const newWaiters = nextWaiting.filter((w) => !prevWaitingIdsRef.current.has(w.id));
               if (newWaiters.length > 0) {
-                playAlertChime('waiting');
-                setWsNotice(`Sala de espera: ${newWaiters.map((w) => w.name).join(', ')} solicita ingresar.`);
-                setTimeout(() => setWsNotice(null), 4000);
+                playSound('waiting');
+                showNotice(`Sala de espera: ${newWaiters.map((w) => w.name).join(', ')} solicita ingresar.`, 4000);
                 if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                   new Notification('Odisea Live — Sala de espera', {
                     body: `${newWaiters.map((w) => w.name).join(', ')} espera aprobación para entrar.`,
@@ -522,17 +534,39 @@ export function MeetingRoom({
                 }
               }
 
+              const before = prevPeopleRef.current;
+              const others = nextParticipants.filter((p) => p.id !== selfIdRef.current);
+              const joined = others.filter((p) => !before.has(p.id));
+              const gone = [...before.values()].filter(
+                (p) => p.id !== selfIdRef.current && !nextParticipants.some((n) => n.id === p.id),
+              );
+              // Al salir de la sala de espera, los demás no "acaban de entrar": ya estaban.
+              if (before.has(selfIdRef.current ?? '') && nextParticipants.length <= MAX_PEOPLE_FOR_PRESENCE_ALERTS) {
+                if (joined.length > 0) {
+                  playSound('join');
+                  showNotice(`${joined.map((p) => p.name).join(', ')} se unió a la sala.`);
+                } else if (gone.length > 0) {
+                  playSound('leave');
+                  showNotice(`${gone.map((p) => p.name).join(', ')} salió de la sala.`);
+                }
+              }
+              const sharing = nextParticipants.find((p) => p.screenSharing && !before.get(p.id)?.screenSharing);
+              if (sharing) {
+                playSound('share');
+                if (sharing.id !== selfIdRef.current) showNotice(`${sharing.name} está compartiendo pantalla.`);
+              }
+
               const newHands = nextParticipants.filter((p) => p.handRaised && !prevHandIdsRef.current.has(p.id));
               if (newHands.length > 0) {
-                playAlertChime('hand');
-                setWsNotice(`${newHands.map((p) => p.name).join(', ')} levantó la mano.`);
-                setTimeout(() => setWsNotice(null), 3500);
+                playSound('hand');
+                showNotice(`${newHands.map((p) => p.name).join(', ')} levantó la mano.`, 3500);
               }
             }
 
             prevWaitingIdsRef.current = new Set(nextWaiting.map((w) => w.id));
             prevHandIdsRef.current = new Set(nextParticipants.filter((p) => p.handRaised).map((p) => p.id));
 
+            prevPeopleRef.current = new Map(nextParticipants.map((p) => [p.id, p]));
             setParticipants(nextParticipants);
             syncPeers(nextParticipants);
             setWaitingList(nextWaiting);
@@ -546,8 +580,9 @@ export function MeetingRoom({
           }
           case 'waiting:admitted': {
             setInWaitingRoom(false);
-            setWsNotice('Has sido admitido a la sala.');
-            setTimeout(() => setWsNotice(null), 3500);
+            enteredRef.current = true;
+            playSound('enter');
+            showNotice('Has sido admitido a la sala.', 3500);
             break;
           }
           case 'room:flags': {
@@ -556,6 +591,7 @@ export function MeetingRoom({
             if (typeof msg.allowScreenShare === 'boolean') setAllowScreenShare(msg.allowScreenShare);
             if (typeof msg.isRecording === 'boolean') {
               setIsRecording(msg.isRecording);
+              if (msg.isRecording) playSound('record');
               if (msg.isRecording) emitToHostApp('recording_started', { actor: msg.recordingActor });
             }
             break;
@@ -567,16 +603,21 @@ export function MeetingRoom({
                 t.enabled = false;
               });
             }
-            setWsNotice(`Micrófono silenciado por ${msg.actorName}.`);
-            setTimeout(() => setWsNotice(null), 3500);
+            showNotice(`Micrófono silenciado por ${msg.actorName}.`, 3500);
             break;
           }
           case 'chat:message': {
             setMessages((prev) => (prev.some((m) => m.id === msg.message.id) ? prev : [...prev, msg.message]));
+            if (msg.message.senderId !== selfIdRef.current && (!chatVisibleRef.current || document.hidden)) {
+              playSound('message');
+              if (!chatVisibleRef.current) setUnreadChat((n) => n + 1);
+            }
             break;
           }
           case 'poll:created': {
             setPolls((prev) => (prev.some((p) => p.id === msg.poll.id) ? prev : [msg.poll, ...prev]));
+            playSound('poll');
+            showNotice(`Nueva encuesta: ${msg.poll.question}`, 4500);
             break;
           }
           case 'poll:updated': {
@@ -614,16 +655,22 @@ export function MeetingRoom({
             break;
           }
           case 'breakout:announcement': {
-            setWsNotice(`Aviso de ${msg.from}: ${msg.text}`);
-            setTimeout(() => setWsNotice(null), 5000);
+            showNotice(`Aviso de ${msg.from}: ${msg.text}`, 5000);
             break;
           }
           case 'reaction:burst': {
-            const item: FloatingReaction = { id: msg.id, senderName: msg.senderName, emoji: msg.emoji };
-            setReactions((prev) => [...prev.slice(-6), item]);
+            const item: FloatingReaction = {
+              id: msg.id,
+              senderName: msg.senderName,
+              emoji: msg.emoji,
+              x: 8 + Math.random() * 76,
+            };
+            playSound(msg.emoji === '👏' ? 'applause' : msg.emoji === '🎉' ? 'celebrate' : 'pop');
+            if (msg.emoji === '🎉') setConfettiBurst((n) => n + 1);
+            setReactions((prev) => [...prev.slice(-19), item]);
             setTimeout(() => {
               setReactions((prev) => prev.filter((r) => r.id !== item.id));
-            }, 3000);
+            }, 3400);
             break;
           }
           case 'caption:live': {
@@ -679,6 +726,7 @@ export function MeetingRoom({
             screenStreamRef.current?.getTracks().forEach((t) => t.stop());
             peersRef.current.forEach((pc) => pc.close());
             peersRef.current.clear();
+            playSound('exit');
             setTerminatedReason(msg.reason || 'La reunión ha finalizado.');
             break;
           }
@@ -706,7 +754,7 @@ export function MeetingRoom({
       peersRef.current.forEach((pc) => pc.close());
       peersRef.current.clear();
     };
-  }, [joinToken, room.code, autoTranslateEn, closePeer, createPeer, emitToHostApp, outgoingTrack, sendWs, syncPeers]);
+  }, [joinToken, room.code, autoTranslateEn, closePeer, createPeer, emitToHostApp, outgoingTrack, sendWs, showNotice, syncPeers]);
 
   // Listen to Embed host postMessage commands (strict origin validation)
   useEffect(() => {
@@ -764,8 +812,7 @@ export function MeetingRoom({
       refreshOutgoing();
       return true;
     } catch {
-      setWsNotice(`No hay acceso ${kind === 'audio' ? 'al micrófono' : 'a la cámara'}. Revisa los permisos del navegador.`);
-      setTimeout(() => setWsNotice(null), 4000);
+      showNotice(`No hay acceso ${kind === 'audio' ? 'al micrófono' : 'a la cámara'}. Revisa los permisos del navegador.`, 4000);
       return false;
     }
   }
@@ -774,8 +821,7 @@ export function MeetingRoom({
     if (!self) return;
     const next = !self.audioEnabled;
     if (next && !canPerformRoomAction(self.role, 'speak')) {
-      setWsNotice('En modo clase/webinar, levanta la mano para que el anfitrión te conceda el micrófono.');
-      setTimeout(() => setWsNotice(null), 3000);
+      showNotice('En modo clase/webinar, levanta la mano para que el anfitrión te conceda el micrófono.', 3000);
       return;
     }
     if (next && !(await ensureLocalTrack('audio'))) return;
@@ -809,8 +855,7 @@ export function MeetingRoom({
       return;
     }
     if (!allowScreenShare && self.role !== 'host' && self.role !== 'cohost') {
-      setWsNotice('Compartir pantalla está deshabilitado por el anfitrión.');
-      setTimeout(() => setWsNotice(null), 3000);
+      showNotice('Compartir pantalla está deshabilitado por el anfitrión.', 3000);
       return;
     }
     try {
@@ -823,8 +868,7 @@ export function MeetingRoom({
       };
       sendWs({ type: 'media:update', screenSharing: true });
     } catch {
-      setWsNotice('No se pudo iniciar la captura de pantalla (permiso cancelado o no soportado).');
-      setTimeout(() => setWsNotice(null), 3000);
+      showNotice('No se pudo iniciar la captura de pantalla (permiso cancelado o no soportado).', 3000);
     }
   }
 
@@ -932,6 +976,7 @@ export function MeetingRoom({
     setSelectedAudioInput(audioDeviceId);
     setSelectedVideoInput(videoDeviceId);
     setSelectedAudioOutput(speakerDeviceId);
+    setSoundOutput(speakerDeviceId);
 
     try {
       if (navigator.mediaDevices?.getUserMedia && (audioDeviceId || videoDeviceId)) {
@@ -967,18 +1012,18 @@ export function MeetingRoom({
           localVideoRef.current.srcObject = localStreamRef.current;
         }
       }
-      setWsNotice('Dispositivos de audio y video actualizados en vivo.');
-      setTimeout(() => setWsNotice(null), 2500);
+      showNotice('Dispositivos de audio y video actualizados en vivo.', 2500);
       setShowDevicesModal(false);
     } catch {
-      setWsNotice('No se pudo cambiar al dispositivo seleccionado.');
-      setTimeout(() => setWsNotice(null), 3000);
+      showNotice('No se pudo cambiar al dispositivo seleccionado.', 3000);
     }
   }
 
   function handleToggleSoundAlerts() {
     const next = !soundAlertsEnabled;
     setSoundAlertsEnabled(next);
+    setSoundPrefs({ enabled: next });
+    if (next) playSound('join');
     if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {});
     }
@@ -1094,11 +1139,9 @@ export function MeetingRoom({
           if (!res.ok) {
             throw new Error('Error subiendo grabación.');
           }
-          setWsNotice('Grabación de video guardada y lista en la sección Grabaciones.');
-          setTimeout(() => setWsNotice(null), 4000);
+          showNotice('Grabación de video guardada y lista en la sección Grabaciones.', 4000);
         } catch {
-          setWsNotice('No se pudo subir el video al servidor.');
-          setTimeout(() => setWsNotice(null), 3500);
+          showNotice('No se pudo subir el video al servidor.', 3500);
         } finally {
           setRecordingUploading(false);
         }
@@ -1111,6 +1154,7 @@ export function MeetingRoom({
   }
 
   function handleLeave() {
+    if (!inWaitingRoom && !terminatedReason) playSound('exit');
     if (recordingCanvasTimerRef.current) {
       clearInterval(recordingCanvasTimerRef.current);
       recordingCanvasTimerRef.current = null;
@@ -1158,7 +1202,7 @@ export function MeetingRoom({
   if (terminatedReason) {
     return (
       <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
-        <div className="max-w-md w-full border border-line bg-white rounded-xl p-8 text-center space-y-4 shadow-[0_18px_42px_-24px_rgba(15,23,42,0.2)]">
+        <div className="animate-rise max-w-md w-full border border-line bg-white rounded-xl p-8 text-center space-y-4 shadow-[0_18px_42px_-24px_rgba(15,23,42,0.2)]">
           <div className="flex justify-center">
             {org.hideOdiseaBrand ? (
               <div className="w-12 h-12 rounded-full bg-brand-soft text-brand flex items-center justify-center border border-brand-line">
@@ -1185,9 +1229,12 @@ export function MeetingRoom({
   if (inWaitingRoom) {
     return (
       <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
-        <div className="max-w-md w-full border border-line bg-white rounded-xl p-8 text-center space-y-4 shadow-[0_18px_42px_-24px_rgba(15,23,42,0.2)]">
-          <div className="w-12 h-12 rounded-full bg-brand-soft text-brand mx-auto flex items-center justify-center border border-brand-line">
-            <Lock className="w-6 h-6" />
+        <div className="animate-rise max-w-md w-full border border-line bg-white rounded-xl p-8 text-center space-y-4 shadow-[0_18px_42px_-24px_rgba(15,23,42,0.2)]">
+          <div className="relative w-12 h-12 mx-auto">
+            <span aria-hidden="true" className="absolute inset-0 rounded-full bg-brand animate-halo" />
+            <div className="relative w-12 h-12 rounded-full bg-brand-soft text-brand flex items-center justify-center border border-brand-line">
+              <Lock className="w-6 h-6" />
+            </div>
           </div>
           <h1 className="font-display text-xl font-bold text-ink">Sala de espera</h1>
           <p className="text-sm text-body">
@@ -1209,7 +1256,7 @@ export function MeetingRoom({
   return (
     <div
       data-testid="meeting-room"
-      className="h-screen bg-canvas text-ink flex flex-col overflow-hidden select-none"
+      className="relative h-screen bg-canvas text-ink flex flex-col overflow-hidden select-none"
     >
       {/* Top Studio Bar */}
       {currentEmbedLayout !== 'chat' && (
@@ -1300,8 +1347,8 @@ export function MeetingRoom({
             </div>
             <button
               type="button"
-              aria-label={soundAlertsEnabled ? 'Silenciar alertas sonoras' : 'Activar alertas sonoras'}
-              title={soundAlertsEnabled ? 'Alertas sonoras activas' : 'Alertas sonoras desactivadas'}
+              aria-label={soundAlertsEnabled ? 'Silenciar sonidos de la sala' : 'Activar sonidos de la sala'}
+              title={soundAlertsEnabled ? 'Sonidos activos (volumen en Dispositivos)' : 'Sonidos desactivados'}
               onClick={handleToggleSoundAlerts}
               className={`p-2 rounded-lg border border-line bg-canvas cursor-pointer transition-colors ${
                 soundAlertsEnabled
@@ -1327,7 +1374,7 @@ export function MeetingRoom({
       {isRecording && !recordingConsentAccepted && (
         <div
           role="status"
-          className="px-3 sm:px-4 py-2 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-xs text-amber-900"
+          className="animate-fade px-3 sm:px-4 py-2 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-xs text-amber-900"
         >
           <span>
             Esta sesión está siendo grabada y transcrita en la nube para fines del curso u organización. Al permanecer en la sala aceptas el aviso de privacidad.
@@ -1344,7 +1391,7 @@ export function MeetingRoom({
 
       {/* Waiting Room Host Alert */}
       {isHostOrCohost && waitingList.length > 0 && (
-        <div className="px-3 sm:px-4 py-2 bg-brand-soft border-b border-brand-line flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-xs">
+        <div className="animate-fade px-3 sm:px-4 py-2 bg-brand-soft border-b border-brand-line flex flex-wrap items-center justify-between gap-2 sm:gap-4 text-xs">
           <span className="text-ink font-medium">
             {waitingList.length} persona(s) en sala de espera: {waitingList.map((w) => w.name).join(', ')}
           </span>
@@ -1370,8 +1417,13 @@ export function MeetingRoom({
 
       {/* Toast / Notice */}
       {wsNotice && (
-        <div role="status" className="px-4 py-2 bg-brand-soft border-b border-brand-line text-xs font-medium text-brand-hover text-center">
-          {wsNotice}
+        <div
+          role="status"
+          className={`absolute inset-x-0 z-45 flex justify-start px-6 pointer-events-none ${currentEmbedLayout === 'chat' ? 'top-3' : 'top-20'}`}
+        >
+          <div key={wsNotice} className="animate-toast max-w-lg px-4 py-2.5 rounded-xl bg-night/95 text-white text-xs font-medium text-center shadow-xl">
+            {wsNotice}
+          </div>
         </div>
       )}
 
@@ -1437,14 +1489,12 @@ export function MeetingRoom({
                 const isPinned = pinnedIds.includes(p.id);
                 const stream = isSelf ? localStreamRef.current : remoteStreams[p.id];
                 const showVideo = ((p.videoEnabled && !p.dataSaver) || (p.screenSharing && !isSelf)) && (isSelf ? Boolean(stream && stream.getVideoTracks().length > 0) : Boolean(stream));
-                const isSpeaking = p.id === activeSpeakerId && p.audioEnabled;
+                const audioTrack = stream?.getAudioTracks()[0] ?? null;
 
                 return (
                   <div
                     key={p.id}
-                    className={`relative rounded-xl overflow-hidden bg-gradient-to-br from-[#263345] via-[#2c3b50] to-[#1f2a3a] border transition-all flex items-center justify-center shadow-[0_14px_34px_-18px_rgba(15,23,42,0.35)] ${
-                      isSpeaking ? 'border-brand ring-2 ring-brand/35' : 'border-line/80'
-                    } ${p.screenSharing && !isSelf && pagedParticipants.length > 1 ? 'md:col-span-2 md:row-span-2' : ''}`}
+                    className={`relative rounded-xl overflow-hidden bg-gradient-to-br from-[#263345] via-[#2c3b50] to-[#1f2a3a] border border-line/80 animate-tile flex items-center justify-center shadow-[0_14px_34px_-18px_rgba(15,23,42,0.35)] ${p.screenSharing && !isSelf && pagedParticipants.length > 1 ? 'md:col-span-2 md:row-span-2' : ''}`}
                   >
                     {showVideo && isSelf ? (
                       <video
@@ -1464,10 +1514,10 @@ export function MeetingRoom({
                             src={p.avatarUrl}
                             alt={p.name}
                             referrerPolicy="no-referrer"
-                            className="relative z-10 w-24 h-24 rounded-full object-cover border-2 border-slate-400/40 shadow-md"
+                            className="voice-avatar relative z-10 w-24 h-24 rounded-full object-cover border-2 border-slate-400/40 shadow-md"
                           />
                         ) : (
-                          <div className="relative z-10 w-24 h-24 rounded-full bg-[#36475f] border-2 border-slate-400/40 flex items-center justify-center font-display text-2xl font-bold text-white shadow-md">
+                          <div className="voice-avatar relative z-10 w-24 h-24 rounded-full bg-[#36475f] border-2 border-slate-400/40 flex items-center justify-center font-display text-2xl font-bold text-white shadow-md">
                             {p.name.slice(0, 2).toUpperCase()}
                           </div>
                         )}
@@ -1477,11 +1527,13 @@ export function MeetingRoom({
                       </div>
                     )}
 
+                    <VoiceActivity track={audioTrack} enabled={p.audioEnabled} />
+
                     {/* Top-right pin & hand status */}
                     <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
                       {p.handRaised && (
-                        <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold flex items-center gap-1 shadow">
-                          <Hand className="w-3.5 h-3.5" /> Mano
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold flex items-center gap-1 shadow animate-toast">
+                          <Hand className="w-3.5 h-3.5 animate-wave origin-bottom" /> Mano
                         </span>
                       )}
                       <button
@@ -1506,9 +1558,13 @@ export function MeetingRoom({
                     <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2 pointer-events-none">
                       <div className="min-w-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900/75 border border-white/15 backdrop-blur-md text-xs shadow-md">
                         <span className="flex items-end gap-0.5 h-3 shrink-0" aria-hidden="true">
-                          <span className="w-0.5 h-1.5 rounded-sm bg-emerald-400" />
-                          <span className="w-0.5 h-2.5 rounded-sm bg-emerald-400" />
-                          <span className="w-0.5 h-3 rounded-sm bg-emerald-400" />
+                          {[0.45, 0.78, 0.6].map((peak) => (
+                            <span
+                              key={peak}
+                              style={{ '--peak': peak } as React.CSSProperties}
+                              className={`voice-bar w-0.5 rounded-sm ${p.audioEnabled ? 'bg-emerald-400' : 'bg-slate-400'}`}
+                            />
+                          ))}
                         </span>
                         <span className="font-semibold text-white truncate">
                           {p.name} {isSelf ? '(Tú)' : ''}
@@ -1563,16 +1619,8 @@ export function MeetingRoom({
               </div>
             )}
 
-            {/* Floating Reactions */}
-            {reactions.length > 0 && (
-              <div className="absolute bottom-20 left-6 flex flex-col gap-1.5 pointer-events-none">
-                {reactions.map((r) => (
-                  <div key={r.id} className="px-3 py-1 rounded-lg bg-white/95 border border-line text-xs font-medium text-ink shadow-md">
-                    {r.emoji} {r.senderName}
-                  </div>
-                ))}
-              </div>
-            )}
+            <ReactionsLayer reactions={reactions} />
+            <Confetti burst={confettiBurst} />
 
             {/* Live Captions Overlay */}
             {captions.length > 0 && (
@@ -1592,7 +1640,7 @@ export function MeetingRoom({
         {/* Right Collaboration Drawer */}
         {drawerOpen && currentEmbedLayout !== 'video' && (
           <aside
-            className={`border-l border-line bg-white text-ink flex flex-col shrink-0 ${
+            className={`animate-panel border-l border-line bg-white text-ink flex flex-col shrink-0 ${
               embedMode
                 ? 'w-64 sm:w-72'
                 : 'fixed inset-x-0 top-14 bottom-[70px] z-40 sm:static sm:inset-auto sm:z-auto w-full sm:w-96'
@@ -1643,7 +1691,7 @@ export function MeetingRoom({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div key={activeTab} className="animate-fade flex-1 overflow-y-auto p-4 space-y-4">
               {/* CHAT TAB */}
               {activeTab === 'chat' && (
                 <div className="flex flex-col h-full justify-between space-y-3">
@@ -1679,7 +1727,7 @@ export function MeetingRoom({
                         return (
                           <div
                             key={m.id}
-                            className={`p-2.5 rounded-lg border space-y-1 ${
+                            className={`animate-rise p-2.5 rounded-lg border space-y-1 ${
                               isPrivate
                                 ? 'bg-brand-soft border-brand-line'
                                 : 'bg-canvas border-line-soft'
@@ -2125,7 +2173,7 @@ export function MeetingRoom({
                     {polls.map((poll) => {
                       const totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
                       return (
-                        <div key={poll.id} className="p-3 rounded-lg bg-canvas border border-line space-y-2">
+                        <div key={poll.id} className="animate-rise p-3 rounded-lg bg-canvas border border-line space-y-2">
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-xs font-semibold text-ink">{poll.question}</p>
                             {isHostOrCohost && !poll.closed && (
@@ -2150,7 +2198,7 @@ export function MeetingRoom({
                                   className="w-full text-left p-2 rounded-lg border border-line bg-white hover:border-brand/50 text-xs text-ink relative overflow-hidden cursor-pointer"
                                 >
                                   <div
-                                    className="absolute inset-y-0 left-0 bg-brand/10"
+                                    className="absolute inset-y-0 left-0 bg-brand/15 transition-[width] duration-500 ease-out"
                                     style={{ width: `${pct}%` }}
                                   />
                                   <div className="relative flex items-center justify-between">
@@ -2188,7 +2236,7 @@ export function MeetingRoom({
 
                     <div className="space-y-2">
                       {qna.map((item) => (
-                        <div key={item.id} className="p-3 rounded-lg bg-canvas border border-line space-y-1.5 text-xs">
+                        <div key={item.id} className="animate-rise p-3 rounded-lg bg-canvas border border-line space-y-1.5 text-xs">
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <span className="text-[12px] text-muted">{item.authorName}</span>
@@ -2431,23 +2479,28 @@ export function MeetingRoom({
 
       {/* Bottom Controls Dock */}
       {currentEmbedLayout !== 'chat' && (
-        <footer className="h-[70px] px-2 sm:px-4 border-t border-line bg-white/95 backdrop-blur-md flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 relative">
+        <footer className="animate-rise h-[70px] px-2 sm:px-4 border-t border-line bg-white/95 backdrop-blur-md flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 relative">
           {/* Reactions popover */}
           {showReactionsBar && (
-            <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-white border border-line rounded-xl px-3.5 py-2 flex items-center gap-2.5 shadow-xl z-30">
-              {['👏', '👍', '❤️', '🎉', '💡'].map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    sendWs({ type: 'reaction:send', emoji });
-                    setShowReactionsBar(false);
-                  }}
-                  className="text-lg hover:scale-125 transition-transform cursor-pointer px-1"
-                >
-                  {emoji}
-                </button>
-              ))}
+            <div className="absolute bottom-20 inset-x-0 z-30 flex justify-center px-2 pointer-events-none">
+              <div
+                role="group"
+                aria-label="Reacciones"
+                className="animate-rise pointer-events-auto bg-white border border-line rounded-full px-2.5 py-1.5 flex items-center gap-0.5 shadow-xl"
+              >
+                {REACTIONS.map(({ emoji, label }) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    aria-label={label}
+                    title={label}
+                    onClick={() => sendWs({ type: 'reaction:send', emoji })}
+                    className="w-10 h-10 rounded-full text-2xl leading-none hover:bg-brand-soft hover:-translate-y-1 hover:scale-115 active:scale-90 transition-transform cursor-pointer"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -2482,7 +2535,7 @@ export function MeetingRoom({
               type="button"
               aria-label={self?.audioEnabled ? 'Silenciar micrófono' : 'Activar micrófono'}
               onClick={toggleAudio}
-              className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-[background-color,border-color,color,transform] active:scale-94 shrink-0 cursor-pointer ${
                 self?.audioEnabled
                   ? 'bg-canvas border-line hover:bg-brand-soft hover:border-brand-line text-ink'
                   : 'bg-red-600 border-red-600 hover:bg-red-500 text-white'
@@ -2496,7 +2549,7 @@ export function MeetingRoom({
               type="button"
               aria-label={self?.videoEnabled && !dataSaver ? 'Apagar cámara' : 'Encender cámara'}
               onClick={toggleVideo}
-              className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-[background-color,border-color,color,transform] active:scale-94 shrink-0 cursor-pointer ${
                 self?.videoEnabled && !dataSaver
                   ? 'bg-canvas border-line hover:bg-brand-soft hover:border-brand-line text-ink'
                   : 'bg-red-600 border-red-600 hover:bg-red-500 text-white'
@@ -2510,7 +2563,7 @@ export function MeetingRoom({
               type="button"
               aria-label="Cambiar cámara y micrófono"
               onClick={openDevicesPanel}
-              className="h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg bg-canvas border border-line hover:bg-brand-soft hover:border-brand-line text-ink flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+              className="h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg bg-canvas border border-line hover:bg-brand-soft hover:border-brand-line text-ink flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-[background-color,border-color,color,transform] active:scale-94"
             >
               <SlidersHorizontal className="w-4 h-4 text-body" />
               <span className="hidden lg:inline">Dispositivos</span>
@@ -2520,7 +2573,7 @@ export function MeetingRoom({
               type="button"
               aria-label="Compartir pantalla"
               onClick={toggleScreenShare}
-              className={`h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-[background-color,border-color,color,transform] active:scale-94 shrink-0 cursor-pointer ${
                 self?.screenSharing
                   ? 'bg-brand border-brand text-white'
                   : 'bg-canvas border-line hover:bg-brand-soft hover:border-brand-line text-ink'
@@ -2534,20 +2587,21 @@ export function MeetingRoom({
               type="button"
               aria-label="Levantar la mano"
               onClick={toggleHand}
-              className={`h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-[background-color,border-color,color,transform] active:scale-94 shrink-0 cursor-pointer ${
                 self?.handRaised
                   ? 'bg-amber-400 border-amber-500 text-slate-950'
                   : 'bg-canvas border-line hover:bg-brand-soft hover:border-brand-line text-body hover:text-ink'
               }`}
             >
-              <Hand className="w-4 h-4" />
+              <Hand className={`w-4 h-4 origin-bottom ${self?.handRaised ? 'animate-wave' : ''}`} />
             </button>
 
             <button
               type="button"
               aria-label="Enviar reacción"
+              aria-expanded={showReactionsBar}
               onClick={() => setShowReactionsBar((s) => !s)}
-              className="hidden sm:flex h-11 px-3.5 rounded-lg bg-canvas border border-line hover:bg-brand-soft hover:border-brand-line text-body hover:text-ink items-center shrink-0 cursor-pointer transition-colors"
+              className="flex h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg bg-canvas border border-line hover:bg-brand-soft hover:border-brand-line text-body hover:text-ink items-center shrink-0 cursor-pointer transition-[background-color,border-color,color,transform] active:scale-94"
             >
               <Smile className="w-4 h-4" />
             </button>
@@ -2556,7 +2610,7 @@ export function MeetingRoom({
               type="button"
               aria-label={drawerOpen ? 'Ocultar panel lateral' : 'Abrir panel lateral'}
               onClick={() => setDrawerOpen((o) => !o)}
-              className={`h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg border flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+              className={`relative h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-lg border flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-[background-color,border-color,color,transform] active:scale-94 ${
                 drawerOpen
                   ? 'bg-brand border-brand text-white shadow-sm'
                   : 'bg-canvas border-line hover:bg-brand-soft hover:border-brand-line text-ink'
@@ -2564,13 +2618,22 @@ export function MeetingRoom({
             >
               <MessageSquare className="w-4 h-4" />
               <span className="hidden sm:inline">Panel</span>
+              {unreadChat > 0 && (
+                <span
+                  key={unreadChat}
+                  aria-label={`${unreadChat} mensajes sin leer`}
+                  className="animate-toast absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-red-600 text-white text-[11px] font-bold flex items-center justify-center border-2 border-white"
+                >
+                  {unreadChat > 9 ? '9+' : unreadChat}
+                </span>
+              )}
             </button>
 
             <button
               type="button"
               aria-label="Salir de la sala"
               onClick={handleLeave}
-              className="h-10 sm:h-11 px-3 sm:px-4 rounded-lg bg-red-600 hover:bg-red-500 text-white flex items-center gap-1.5 sm:gap-2 text-xs font-semibold shadow-[0_6px_16px_-6px_rgba(220,38,38,0.55)] shrink-0 cursor-pointer transition-colors"
+              className="h-10 sm:h-11 px-3 sm:px-4 rounded-lg bg-red-600 hover:bg-red-500 text-white flex items-center gap-1.5 sm:gap-2 text-xs font-semibold shadow-[0_6px_16px_-6px_rgba(220,38,38,0.55)] shrink-0 cursor-pointer transition-[background-color,border-color,color,transform] active:scale-94"
             >
               <PhoneOff className="w-4 h-4" />
               <span className="hidden sm:inline">Salir</span>
@@ -2591,9 +2654,9 @@ export function MeetingRoom({
         <div
           role="dialog"
           aria-label="Atajos de teclado"
-          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="animate-fade fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
-          <div className="max-w-sm w-full bg-white border border-line rounded-xl p-6 space-y-4 shadow-2xl">
+          <div className="animate-rise max-w-sm w-full bg-white border border-line rounded-xl p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-ink">Atajos de teclado</h2>
               <button
@@ -2632,9 +2695,9 @@ export function MeetingRoom({
           role="dialog"
           aria-modal="true"
           aria-label="Configurar cámara y micrófono"
-          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="animate-fade fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
-          <div className="max-w-md w-full bg-white border border-line rounded-xl p-6 space-y-4 text-xs text-ink shadow-2xl">
+          <div className="animate-rise max-w-md w-full bg-white border border-line rounded-xl p-6 space-y-4 text-xs text-ink shadow-2xl">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-ink">Cámara, micrófono y salida de audio</h2>
               <button
@@ -2708,6 +2771,29 @@ export function MeetingRoom({
                       </option>
                     ))}
                 </select>
+              </div>
+
+              <div>
+                <label htmlFor="in-call-sounds" className="flex justify-between text-body font-medium mb-1">
+                  <span>Volumen de los sonidos de la sala</span>
+                  <span className="tabular-nums">{soundAlertsEnabled ? `${Math.round(soundVolume * 100)} %` : 'Desactivados'}</span>
+                </label>
+                <input
+                  id="in-call-sounds"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={soundVolume}
+                  disabled={!soundAlertsEnabled}
+                  onChange={(e) => {
+                    setSoundVolume(Number(e.target.value));
+                    setSoundPrefs({ volume: Number(e.target.value) });
+                  }}
+                  onPointerUp={() => playSound('message')}
+                  onKeyUp={() => playSound('message')}
+                  className="w-full accent-brand cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                />
               </div>
             </div>
 

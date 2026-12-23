@@ -5,6 +5,7 @@ import { signInWithGoogle, logOut } from '../lib/firebase';
 import type { Locale } from '../lib/i18n';
 import type { Organization, User } from '../shared/types';
 import { OdiseaLogo } from './OdiseaLogo';
+import { PasswordInput } from './PasswordInput';
 import heroStudio from '../media/hero-studio.webp';
 
 export type AuthTab = 'login' | 'guest' | 'register';
@@ -404,9 +405,9 @@ export function AuthPortal({
                     <label htmlFor="login-pass" className="block text-xs font-semibold text-ink dark:text-slate-200 mb-1.5">
                       {isEn ? 'Password' : 'Contraseña'}
                     </label>
-                    <input
+                    <PasswordInput
                       id="login-pass"
-                      type="password"
+                      isEn={isEn}
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -471,9 +472,9 @@ export function AuthPortal({
                     <label htmlFor="guest-pass" className="block text-xs font-semibold text-ink dark:text-slate-200 mb-1.5">
                       {isEn ? 'Room passcode' : 'Clave de sala'}
                     </label>
-                    <input
+                    <PasswordInput
                       id="guest-pass"
-                      type="password"
+                      isEn={isEn}
                       required
                       minLength={4}
                       value={passcode}
@@ -540,9 +541,9 @@ export function AuthPortal({
                     <label htmlFor="reg-pass" className="block text-xs font-semibold text-ink dark:text-slate-200 mb-1.5">
                       {isEn ? 'Password (min 8 chars)' : 'Contraseña (mín. 8 caracteres)'}
                     </label>
-                    <input
+                    <PasswordInput
                       id="reg-pass"
-                      type="password"
+                      isEn={isEn}
                       required
                       minLength={8}
                       value={password}

@@ -291,7 +291,7 @@ export function PreJoinLobby({
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-5 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-7 items-start">
         {/* Left Column: Preview + Telemetry + Virtual Backgrounds */}
-        <section className="lg:col-span-7 space-y-4">
+        <section className="animate-rise lg:col-span-7 space-y-4">
           <h1 className="font-display text-2xl font-bold text-ink dark:text-white tracking-tight">
             Vista previa
           </h1>
